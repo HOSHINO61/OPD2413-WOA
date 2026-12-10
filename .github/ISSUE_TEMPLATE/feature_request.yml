@@ -1,0 +1,49 @@
+name: 功能建议
+description: 提出希望支持的功能或硬件，例如外接显示器、原装键盘。
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提建议。写清楚用途和期望效果，比只写「希望支持」更容易推进。
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 建议类型
+      options:
+        - 新硬件支持
+        - 已有硬件的能力完善
+        - 使用体验改进
+        - 文档 / 安装流程改进
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: request
+    attributes:
+      label: 希望实现什么
+      placeholder: 例如：希望 USB-C 转 HDMI 能输出画面。
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: 用途和期望效果
+      description: 你打算怎么用，达到什么程度就算可用。
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 如果你知道相关的硬件型号、接口或参考资料，可以写在这里。
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已经搜索过已有 Issue 和首页的支持清单，这个功能确实还没支持。
+          required: true
