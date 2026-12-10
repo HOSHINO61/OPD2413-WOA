@@ -4,10 +4,10 @@
 
 ## 前置条件
 
-- 一加平板 2 Pro（`erhai`，OPD2409 / OP615CL1），已解锁 Bootloader
+- 一加平板 2 Pro（`erhai`），已解锁 Bootloader
 - USB 数据线，以及一台可以执行 `fastboot` 的主机
 - 带 UFS 驱动的 ARM64 WinPE 启动介质
-- 自行准备的 Windows 11 ARM64 镜像（25H2）
+- Windows 11 ARM64 镜像，推荐 [tiny11core 25H2 ARM64](https://dn710100.ca.archive.org/0/items/tiny11_25H2/tiny11core_25H2_Oct25_arm64.iso)；本项目全部测试均在该系统上进行
 - 至少 65 GB 可用空间用于 Windows 分区
 
 ## 首次安装
