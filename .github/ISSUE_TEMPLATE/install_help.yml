@@ -1,0 +1,49 @@
+name: 安装或启动求助
+description: 装不上、进不去 Windows、开机异常时使用。
+title: "[求助] "
+labels: ["install"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        安装涉及分区操作。请先填完下面的信息，便于判断问题出在哪一步。
+        **讨论具体分区和写入操作时，请以你本机的实际分区表为准。**
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 卡在哪一步
+      options:
+        - 还没开始，在准备材料
+        - 分区阶段
+        - WinPE 里运行安装脚本
+        - 首次开机自动装驱动
+        - 能进桌面但设备有问题
+        - 重启后回不到 Windows
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 具体表现
+      description: 屏幕提示了什么，或者卡住不动。有报错原文请原样贴出。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境
+      placeholder: |
+        - 机型与容量
+        - 使用的镜像：Windows 11 ARM64 版本
+        - WinPE 是否带 UFS 驱动
+        - 分区布局：保留 Android / 双系统 / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已经尝试过什么
+      description: 例如换过 U 盘、重新分区、更换 UEFI 镜像。
+    validations:
+      required: false
