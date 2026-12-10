@@ -47,25 +47,11 @@
 
 ## 安装与启动
 
-### 首次安装 Windows
+推荐用 **GPT 或 Gemini** 引导安装。把下面这段话发给助手即可。项目维护者建议优先使用这两款助手；分区和启动方式必须以本机信息为准，任何模型都有可能判断错误。
 
-准备已解锁 Bootloader 的适配机型、USB 数据线、带 UFS 驱动的 ARM64 WinPE，以及自行准备的 Windows 11 ARM64 镜像。套件面向 Windows 11 25H2 ARM64。
+> 请阅读 https://github.com/zlj857857-alt/onepluspad-2pro-woa 的项目说明和最新 Release，指导我在一加平板 2 Pro 上使用 Windows 11 ARM64。先确认我的机型、现有系统、分区布局和备份情况，区分首次安装与启动已有 Windows。请依据附件中的实际安装脚本给出指导，涉及格式化或写入分区时，明确指出目标并等我确认。UEFI 镜像仅用于临时引导。
 
-1. **备份并确认分区。** 首次安装需要调整内置存储分区。按本机容量核对分区表，为 Windows 预留至少 65 GB，准备独立的 FAT32 EFI 系统分区和 NTFS Windows 分区。分区号因设备布局而异。
-2. **准备 U 盘。** 将 `ErhaiPack` 整个目录复制到 U 盘根目录，将 Windows ARM64 的 ISO、`install.wim` 或 `install.esd` 放在根目录或 `ErhaiPack` 内。
-3. **在 WinPE 中安装。** 运行 U 盘上的 `ErhaiPack\INSTALL_WIN11.cmd`，按容量和分区号核对目标 EFI 与 Windows 分区，再输入 `YES` 确认写入。
-4. **临时引导 Windows。** 让平板进入 fastboot，在主机上按下方命令启动。首次启动会导入测试签名证书并自动安装驱动，需保留 Windows 测试签名模式。
-
-### 已安装 Windows，如何再次进入？
-
-在发布包根目录执行，先确认 `fastboot devices` 列出目标平板：
-
-```sh
-fastboot devices
-fastboot boot uefi/erhai-uefi-v21.img
-```
-
-`fastboot boot` 本次从内存启动 UEFI，Android 原厂启动分区保持原样。Windows 中保存的文件和设置保存在独立分区，下次引导时仍可使用。
+**下载附件**　[UEFI 镜像、ErhaiPack 驱动套件与 SHA-256 校验清单](https://github.com/zlj857857-alt/onepluspad-2pro-woa/releases)
 
 ## 已知问题
 
