@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 先看项目说明和已知问题
+    url: https://github.com/zlj857857-alt/onepluspad-2pro-woa#已知问题
+    about: 提交前请先确认问题不在已知范围内，能省掉一次来回。
+  - name: 下载最新版本
+    url: https://github.com/zlj857857-alt/onepluspad-2pro-woa/releases
+    about: 反馈问题前请确认使用的是 Release 中的版本。
