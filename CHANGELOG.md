@@ -1,8 +1,8 @@
 # 更新记录
 
-本项目面向一加平板 2 Pro（`erhai`，OPD2409 / OP615CL1）的 Windows 11 ARM64 移植，发布物为 UEFI 临时引导镜像与 Windows 驱动套件。
+本项目面向一加平板 2 Pro（`erhai`）的 Windows 11 ARM64 移植，发布物为 UEFI 临时引导镜像与 Windows 驱动套件。
 
-版本号中，`26.12.4.137` 为显卡驱动的驱动程序版本（`DriverVer`），其余为套件自身的发布标签。
+全部功能与测试项目均在 [tiny11core 25H2 ARM64](https://dn710100.ca.archive.org/0/items/tiny11_25H2/tiny11core_25H2_Oct25_arm64.iso) 上完成。各节版本号中，带四段的编号为显卡驱动的驱动程序版本，其余为套件自身的发布标签。
 
 ## 26.12.4.137
 
