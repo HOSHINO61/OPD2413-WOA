@@ -1,0 +1,83 @@
+name: 问题反馈
+description: 报告一个可复现的问题，例如黑屏、卡死、某个功能不可用。
+title: "[问题] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量把下面的信息填完整，缺少关键信息的报告很难定位。
+        **提交前请先搜索已有 Issue，避免重复。**
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题属于哪个部分
+      options:
+        - 显示 / 显卡
+        - 视频硬解
+        - 传感器 / 自动旋转
+        - 亮度 / 音量
+        - 触控 / 按键
+        - Wi-Fi / 蓝牙
+        - 充电 / 电源
+        - 相机
+        - 系统启动 / UEFI
+        - 安装流程
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 现象
+      description: 发生了什么，尽量写清楚看到的结果。
+      placeholder: 例如：插入充电器后电量不涨，反复断开重连。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 按顺序写，能稳定重复最好。
+      placeholder: |
+        1. 进入桌面
+        2. 打开某个应用
+        3. 观察到画面缺失
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 使用的版本
+      description: 来自 Release 标签名或驱动版本号。
+      placeholder: 例如：Release 标签名与驱动套件版本
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境
+      description: 机型、内存与存储容量、Windows 版本、是否扩展坞供电、外接了什么。
+      placeholder: |
+        - 机型：一加平板 2 Pro
+        - 容量：12 GB / 512 GB
+        - 系统：Windows 11 ARM64 的具体版本
+        - 外接：扩展坞 + 键鼠，供电方式
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 可直接拖图片进来。不要把整份系统日志贴满，只保留相关片段。
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已经搜索过已有 Issue，没有找到相同问题。
+          required: true
+        - label: 我使用的是 Release 中的版本，不是自行混合的驱动。
+          required: false
