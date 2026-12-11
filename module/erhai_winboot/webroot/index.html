@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<!-- (C) 2026 Hosino · OPD2413 Windows 启动器 · GPL-2.0-only -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OPD2413 进 Windows</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 1.4rem max(1rem, env(safe-area-inset-left)) 2rem;
+         font: 15px/1.6 system-ui, -apple-system, sans-serif; }
+  h1 { font-size: 1.1rem; margin: 0 0 .2rem; }
+  p.sub { margin: 0 0 1.2rem; opacity: .65; font-size: .86rem; }
+  #go { display: block; width: 100%; font: 600 1.05rem/1 system-ui, sans-serif;
+        padding: 1.1rem; border-radius: .8rem; border: 0; cursor: pointer;
+        background: #1a73e8; color: #fff; margin-bottom: .7rem; }
+  #go[disabled] { background: #8a8a8a; cursor: not-allowed; }
+  .row { display: flex; gap: .5rem; }
+  .row button { flex: 1; font: inherit; padding: .65rem .4rem; border-radius: .6rem;
+                border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+                background: transparent; color: inherit; cursor: pointer; }
+  .row button[disabled] { opacity: .45; }
+  #out { white-space: pre-wrap; word-break: break-word; margin-top: 1.1rem;
+         padding: .8rem; border-radius: .6rem; font: 12px/1.5 ui-monospace, monospace;
+         background: color-mix(in srgb, currentColor 7%, transparent); min-height: 3rem; }
+  footer { margin-top: 1.4rem; font-size: .74rem; opacity: .5; }
+</style>
+
+<h1>OPD2413 进 Windows</h1>
+<p class="sub" id="sub">点下面的按钮：自动备份安卓启动区 → 写入 Windows 引导 → 校验 → 重启进 Windows。写坏了会自动回滚，不用怕。</p>
+
+<button id="go">打开 Windows</button>
+<div class="row">
+  <button id="back">回到 Android</button>
+  <button id="state">查看状态</button>
+</div>
+<div id="out">就绪。</div>
+<footer>© 2026 ホシノ · OPD2413 (erhai) Windows 启动器</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const go = $('go'), back = $('back'), state = $('state'), out = $('out'), sub = $('sub');
+
+// Resolve by the real module path: this page lives in the module, and the
+// KernelSU mount does not always expose system/bin on PATH.
+const WB = '/data/adb/modules/erhai_winboot/system/bin/winboot';
+
+function sh(cmd) {
+  const ksu = window.ksu;
+  if (!ksu || typeof ksu.exec !== 'function') {
+    return Promise.reject(new Error('请从 KernelSU 管理器里打开这个页面'));
+  }
+  return new Promise((resolve, reject) => {
+    const cb = 'wb' + Math.random().toString(36).slice(2);
+    window[cb] = (code, stdout, stderr) => {
+      delete window[cb];
+      const c = Number(code);
+      if (c === 0) resolve(String(stdout || ''));
+      else reject(new Error(String(stderr || stdout || '').trim() || ('退出码 ' + code)));
+    };
+    try { ksu.exec(cmd, '{}', cb); }
+    catch (e) { delete window[cb]; reject(e); }
+  });
+}
+
+function lock(on) {
+  go.disabled = on;
+  back.disabled = on;
+  state.disabled = on;
+}
+
+// The image must carry an AVB footer; without one the bootloader refuses the
+// write, so the main button stays off.
+function gate(text) {
+  if (/页脚:\s*缺失/.test(text)) {
+    go.disabled = true;
+    sub.textContent = '镜像没有 AVB 页脚，写 boot 分区会被 bootloader 拒绝，按钮已禁用。';
+  }
+}
+
+go.onclick = async () => {
+  lock(true);
+  out.textContent = '正在存档安卓启动区并写入引导…（约 30 秒，写完自动重启）';
+  try {
+    const log = await sh(WB + ' win');
+    out.textContent = (log.trim() || '完成') + '\n\n即将重启…';
+  } catch (e) {
+    out.textContent = '失败：' + e.message;
+    lock(false);
+    try { gate(await sh(WB + ' info')); } catch (_) {}
+  }
+};
+
+back.onclick = async () => {
+  lock(true);
+  out.textContent = '正在写回安卓启动区…';
+  try {
+    const log = await sh(WB + ' android');
+    out.textContent = (log.trim() || '完成') + '\n\n即将重启…';
+  } catch (e) {
+    out.textContent = '失败：' + e.message;
+    lock(false);
+  }
+};
+
+state.onclick = async () => {
+  lock(true);
+  out.textContent = '读取中…';
+  let text = '';
+  try {
+    text = await sh(WB + ' info');
+    out.textContent = text.trim() || '(无输出)';
+  } catch (e) {
+    out.textContent = '读取失败：' + e.message;
+  } finally {
+    go.disabled = /页脚:\s*缺失/.test(text);
+    if (/页脚:\s*缺失/.test(text)) {
+      sub.textContent = '镜像没有 AVB 页脚，写 boot 分区会被 bootloader 拒绝，按钮已禁用。';
+    }
+    back.disabled = false;
+    state.disabled = false;
+  }
+};
+
+(async () => {
+  try { gate(await sh(WB + ' info')); } catch (_) {}
+})();
+</script>

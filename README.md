@@ -53,6 +53,15 @@
 
 **下载附件**　[UEFI 镜像、ErhaiPack 驱动套件与 SHA-256 校验清单](https://github.com/zlj857857-alt/onepluspad-2pro-woa/releases)
 
+## 源码与发布资产
+
+本仓库源码树只包含脚本、模块源码与文档；可执行 / 大体积二进制走 GitHub Release 分发：
+
+- `module/erhai_winboot/` — KernelSU 模块源码（从安卓一键切进 Windows 的启动器，含 WebUI 与离线夹具）。内置的 UEFI 引导镜像不在源码树内，随模块 Release 包分发。
+- `tools/avb/` — AOSP avbtool，用于给镜像补 AVB 页脚；**不随附任何签名私钥**，使用者自行生成密钥。
+- `tools/gpt/` — 实验性分区表调整器，[说明见此](docs/REPARTITION-ADVANCED.md)，普通装机不要使用。
+- Release 资产：UEFI 引导镜像、ErhaiPack 驱动套件、模块 zip，以及对应 SHA-256 清单。
+
 ## 已知问题
 
 - **3D 稳定性。** 持续高负载可能出现卡顿、黑屏或硬复位，具体触发条件仍在排查。

@@ -2,7 +2,7 @@
 build/
 out/
 obj/
-bin/
+/bin/
 stage/
 *.o
 *.obj
@@ -41,6 +41,15 @@ ErhaiPack.zip
 *.etl.old
 WATCHDOG-*.dmp
 minidump/
+work/
+dumps/
+*.raw
+*.vhdx
+*.vhd
+*.dd
+
+# 模块发布包（源码树内不打包，二进制走 Release）
+erhai_winboot-*.zip
 
 # 编辑器与系统
 .vscode/

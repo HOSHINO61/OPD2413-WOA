@@ -1,0 +1,354 @@
+#!/system/bin/sh
+# winboot -- boot Windows 11 ARM64 on the OnePlus Pad 2 Pro (OPD2413 / erhai)
+# from Android, with no PC and no fastboot.
+# (C) 2026 Hosino. GPL-2.0-only.
+#
+# How it works, in one breath: the tablet has exactly one usable boot slot, so
+# Windows and Android take turns in it. Android's boot / init_boot / vendor_boot
+# are archived to /data, then boot is overwritten with the signed UEFI image and
+# the tablet restarts into Windows. Going back writes the archived Android boot
+# images back. init_boot and vendor_boot are archived but, on the way to
+# Windows, never touched: Windows needs no ramdisk, and the fewer partitions
+# that change, the fewer ways this can break.
+#
+# Untouched, always: uefi_a/b, xbl_a/b, abl_a/b, tz_a/b, super, vbmeta, misc,
+# recovery, the B slot and the slot attributes. Only boot is ever written.
+#
+# Subcommands
+#   info       print slot, image, footer, archive and live state; writes nothing
+#   save       archive the live Android boot triplet
+#   win        archive if stale, write the UEFI into boot, verify, restart
+#   android    write any archived image that differs back, restart
+#
+# Options: --no-reboot  --dry-run  --store DIR
+
+# mksh drops inherited descriptors for external commands; KernelSU's ash keeps
+# fd 9, which the shared lock below needs. Re-exec once when we were started by
+# mksh and busybox is around.
+if [ -n "${KSH_VERSION:-}" ] && [ -x /data/adb/ksu/bin/busybox ]; then
+	exec /data/adb/ksu/bin/busybox sh "$0" "$@"
+fi
+
+set -u
+
+WB_PROG=winboot
+WB_TRIPLET='boot init_boot vendor_boot'
+
+# The script is reachable both as /data/adb/modules/erhai_winboot/system/bin/
+# winboot and as /system/bin/winboot once KernelSU mounts it; prefer the real
+# module directory so files/ resolves.
+WB_MOD=/data/adb/modules/erhai_winboot
+if [ ! -d "$WB_MOD/files" ]; then
+	WB_MOD=$(cd "$(dirname -- "$0")/../.." 2>/dev/null && pwd)
+fi
+WB_FILES=$WB_MOD/files
+WB_IMG=$WB_FILES/uefi-boot.img
+
+WB_STORE=/data/adb/winboot
+WB_SLOT=
+WB_NO_REBOOT=0
+WB_DRY=0
+
+. "$WB_MOD/system/bin/winboot-lib.sh"
+
+# ---------------------------------------------------------------- archive
+
+# Bring the archive in line with what is actually installed right now. An
+# archive that lags reality is worthless as a rollback source, so it is
+# refreshed whenever the live boot digest disagrees with it.
+cmd_save() {
+	if [ -f "$WB_STORE/.pending" ]; then
+		wb_die "上次切换没有收尾，先执行 android 恢复，再重新存档"
+	fi
+	if [ "$WB_DRY" = 1 ]; then
+		wb_say "dry-run: 会把当前 slot$WB_SLOT 的 $WB_TRIPLET 存到 $WB_STORE/android"
+		return 0
+	fi
+
+	sv_tmp=$WB_STORE/.android.new
+	rm -rf "$sv_tmp"
+	mkdir -p "$sv_tmp" || wb_die "建不了临时目录 $sv_tmp"
+	: > "$sv_tmp/SHA256SUMS"
+
+	for sv_n in $WB_TRIPLET; do
+		sv_dev=$(wb_dev "$sv_n$WB_SLOT") || wb_die "找不到分区 $sv_n$WB_SLOT"
+		sv_len=$(wb_dev_bytes "$sv_dev") || wb_die "读不出 $sv_dev 的大小"
+		dd if="$sv_dev" of="$sv_tmp/$sv_n.img" bs=1048576 \
+			count=$(((sv_len + 1048575) / 1048576)) 2>/dev/null ||
+			wb_die "读取 $sv_dev 失败"
+		printf '%s  %s.img\n' "$(wb_sha_file "$sv_tmp/$sv_n.img")" "$sv_n" \
+			>> "$sv_tmp/SHA256SUMS"
+	done
+	sync
+
+	rm -rf "$WB_STORE/android.old"
+	[ -d "$WB_STORE/android" ] && mv "$WB_STORE/android" "$WB_STORE/android.old"
+	mv "$sv_tmp" "$WB_STORE/android" || wb_die "存档落地失败（旧档在 android.old）"
+	sync
+	wb_say "已存档：$WB_STORE/android"
+}
+
+# Is the archive still the truth about the installed boot image?
+archive_matches_live() {
+	am_dev=$(wb_dev "boot$WB_SLOT") || return 1
+	am_len=$(wb_dev_bytes "$am_dev") || return 1
+	am_want=$(wb_archive_sha "$WB_STORE/android" boot)
+	[ -n "$am_want" ] || return 1
+	[ "$(wb_sha_dev "$am_dev" "$am_len")" = "$am_want" ]
+}
+
+# ---------------------------------------------------------------- rollback
+
+# Keep the preimage of boot for the length of the write. It is copied from the
+# archive when they agree, and read off the device otherwise, so the rollback
+# never depends on a stale file.
+stage_preimage() {
+	sp_dir=$WB_STORE/.pre
+	rm -rf "$sp_dir"
+	mkdir "$sp_dir" || wb_die "建不了回滚目录"
+	chmod 700 "$sp_dir" 2>/dev/null || :
+	sp_dev=$(wb_dev "boot$WB_SLOT") || wb_die "找不到 boot$WB_SLOT"
+	sp_len=$(wb_dev_bytes "$sp_dev") || wb_die "读不出 boot$WB_SLOT 的大小"
+	if archive_matches_live && [ -f "$WB_STORE/android/boot.img" ]; then
+		cp "$WB_STORE/android/boot.img" "$sp_dir/boot.img" ||
+			wb_die "回滚预镜像复制失败"
+	else
+		dd if="$sp_dev" of="$sp_dir/boot.img" bs=1048576 \
+			count=$(((sp_len + 1048575) / 1048576)) 2>/dev/null ||
+			wb_die "写入前读取 boot$WB_SLOT 失败"
+	fi
+	sp_sum=$(wb_sha_file "$sp_dir/boot.img")
+	[ "$sp_sum" = "$(wb_sha_dev "$sp_dev" "$sp_len")" ] ||
+		wb_die "回滚预镜像与 boot$WB_SLOT 不一致"
+	printf '%s  boot.img\n' "$sp_sum" > "$sp_dir/SHA256SUMS"
+	sync
+}
+
+# Put boot back from the archive and prove it. Called on any write failure.
+put_back_boot() {
+	pb_want=$(wb_archive_sha "$WB_STORE/android" boot)
+	pb_src=$WB_STORE/android/boot.img
+	pb_dev=$(wb_dev "boot$WB_SLOT")
+	pb_len=$(wb_dev_bytes "$pb_dev")
+	if [ -n "$pb_want" ] && [ -f "$pb_src" ] &&
+		[ "$(wb_sha_file "$pb_src")" = "$pb_want" ]; then
+		dd if="$pb_src" of="$pb_dev" bs=1048576 conv=notrunc,fsync 2>/dev/null
+		[ -n "${WB_FIXTURE_DIR:-}" ] || blockdev --flushbufs "$pb_dev" 2>/dev/null
+		if [ "$(wb_sha_dev "$pb_dev" "$pb_len")" = "$pb_want" ]; then
+			rm -f "$WB_STORE/.pending"
+			rm -rf "$WB_STORE/.pre"
+			sync
+			wb_die "结果=已回滚：写入失败，安卓启动区已还原并校验。未重启。"
+		fi
+	fi
+	wb_die "结果=回滚失败：写 boot 和还原都没成功。别重启，用 PC 的 fastboot 刷回。预镜像留在 $WB_STORE/.pre"
+}
+
+# ---------------------------------------------------------------- win
+
+cmd_win() {
+	win_dev=$(wb_dev "boot$WB_SLOT") || wb_die "找不到 boot$WB_SLOT"
+	wb_img_check "$WB_IMG" "$win_dev"
+
+	if [ -f "$WB_STORE/.pending" ]; then
+		wb_die "上次切换没有收尾，先执行 android 恢复"
+	fi
+
+	# Refresh the archive when it no longer describes the installed boot.
+	if ! wb_archive_ok "$WB_STORE/android" || ! archive_matches_live; then
+		wb_say "先存档当前安卓启动区"
+		cmd_save
+	fi
+
+	if [ "$WB_DRY" = 1 ]; then
+		wb_say "dry-run: 会把 $(basename "$WB_IMG") 写进 boot$WB_SLOT，然后重启"
+		return 0
+	fi
+
+	stage_preimage
+	# Nothing may interrupt the write or the rollback, dd children included.
+	trap '' HUP INT TERM
+	printf 'win\n' > "$WB_STORE/.pending" || wb_die "记录切换状态失败"
+	sync
+
+	win_size=$(stat -c %s "$WB_IMG")
+	wb_say "写入 boot$WB_SLOT <- UEFI（$win_size 字节）"
+	dd if="$WB_IMG" of="$win_dev" bs=1048576 conv=notrunc,fsync 2>/dev/null ||
+		put_back_boot
+	[ -n "${WB_FIXTURE_DIR:-}" ] || blockdev --flushbufs "$win_dev" 2>/dev/null ||
+		put_back_boot
+	sync
+
+	win_got=$(wb_sha_dev "$win_dev" "$win_size")
+	win_want=$(wb_sha_file "$WB_IMG")
+	if [ "$win_got" != "$win_want" ]; then
+		wb_note "boot$WB_SLOT 回读 $win_got，期望 $win_want"
+		put_back_boot
+	fi
+	wb_say "校验通过 boot$WB_SLOT = $win_got"
+
+	rm -f "$WB_STORE/.pending"
+	rm -rf "$WB_STORE/.pre"
+	sync
+	trap 'exit 1' HUP INT TERM
+	wb_reboot
+}
+
+# ---------------------------------------------------------------- android
+
+cmd_android() {
+	wb_archive_ok "$WB_STORE/android" ||
+		wb_die "没有可用的安卓存档（$WB_STORE/android）"
+
+	if [ "$WB_DRY" = 1 ]; then
+		wb_say "dry-run: 会把与存档不一致的分区写回 slot$WB_SLOT，然后重启"
+		return 0
+	fi
+
+	trap '' HUP INT TERM
+	printf 'android\n' > "$WB_STORE/.pending" || wb_die "记录恢复状态失败"
+	sync
+
+	ab_rc=0
+	for ab_n in $WB_TRIPLET; do
+		ab_want=$(wb_archive_sha "$WB_STORE/android" "$ab_n")
+		ab_src=$WB_STORE/android/$ab_n.img
+		ab_dev=$(wb_dev "$ab_n$WB_SLOT") || { ab_rc=1; continue; }
+		ab_len=$(wb_dev_bytes "$ab_dev") || { ab_rc=1; continue; }
+
+		if [ "$(wb_sha_dev "$ab_dev" "$ab_len")" = "$ab_want" ]; then
+			wb_say "$ab_n$WB_SLOT 已是安卓原样，跳过"
+			continue
+		fi
+		wb_say "回写 $ab_n$WB_SLOT（$ab_len 字节）"
+		dd if="$ab_src" of="$ab_dev" bs=1048576 conv=notrunc,fsync 2>/dev/null ||
+			{ ab_rc=1; continue; }
+		[ -n "${WB_FIXTURE_DIR:-}" ] || blockdev --flushbufs "$ab_dev" 2>/dev/null
+		sync
+		[ "$(wb_sha_dev "$ab_dev" "$ab_len")" = "$ab_want" ] || ab_rc=1
+	done
+
+	if [ "$ab_rc" != 0 ]; then
+		wb_die "结果=恢复不完整：部分分区没写回或校验失败。别重启，用 PC 的 fastboot 刷回。"
+	fi
+	rm -f "$WB_STORE/.pending"
+	sync
+	trap 'exit 1' HUP INT TERM
+	wb_reboot
+}
+
+# ---------------------------------------------------------------- info
+
+cmd_info() {
+	WB_QUIET_LOG=1
+	wb_say "槽位:     ${WB_SLOT:-未知}"
+	wb_say "存档:     $WB_STORE/android"
+
+	if [ -f "$WB_IMG" ]; then
+		in_len=$(stat -c %s "$WB_IMG" 2>/dev/null || echo '?')
+		wb_say "镜像:     $WB_IMG（$in_len 字节）"
+		if wb_img_footer "$WB_IMG"; then
+			wb_say "页脚:     存在"
+		else
+			wb_say "页脚:     缺失"
+		fi
+	else
+		wb_say "镜像:     缺失"
+		wb_say "页脚:     缺失"
+	fi
+
+	if wb_archive_ok "$WB_STORE/android"; then
+		wb_say "存档状态: 完整"
+	else
+		wb_say "存档状态: 缺失"
+	fi
+
+	in_dev=$(wb_dev "boot$WB_SLOT" 2>/dev/null)
+	if [ -n "$in_dev" ]; then
+		in_part_len=$(wb_dev_bytes "$in_dev" 2>/dev/null)
+		in_cur=$(wb_sha_dev "$in_dev" "$in_part_len" 2>/dev/null)
+		if [ -f "$WB_IMG" ] && [ "$in_cur" = "$(wb_sha_file "$WB_IMG")" ]; then
+			wb_say "当前 boot: 已是 Windows 引导镜像"
+		elif [ "$in_cur" = "$(wb_archive_sha "$WB_STORE/android" boot)" ]; then
+			wb_say "当前 boot: 安卓原样"
+		else
+			wb_say "当前 boot: 与存档和镜像都不同（被别的工具改过？）"
+		fi
+	fi
+
+	[ -f "$WB_STORE/journal.log" ] && tail -n 12 "$WB_STORE/journal.log" >&2
+	return 0
+}
+
+usage() {
+	cat <<'EOF'
+winboot -- 在 OPD2413 上从安卓直接开机进 Windows。
+
+  winboot <命令> [选项]
+
+命令:
+  info       查看槽位、镜像、页脚、存档与当前 boot 状态；不写任何东西
+  save       把当前安卓的 boot/init_boot/vendor_boot 存到 /data/adb/winboot
+  win        存档（必要时）→ 写 UEFI 进 boot → 校验 → 重启进 Windows
+  android    把与存档不一致的分区写回 → 重启回安卓
+
+选项:
+  --no-reboot   只做准备，不重启
+  --dry-run     只报告会做什么，不碰分区
+  --store DIR   用指定目录代替 /data/adb/winboot
+
+需要 root（KernelSU 的 root shell）。
+EOF
+	exit "${1:-0}"
+}
+
+# ---------------------------------------------------------------- main
+
+cmd=
+while [ $# -gt 0 ]; do
+	case $1 in
+	info|save|win|android) cmd=$1 ;;
+	--no-reboot) WB_NO_REBOOT=1 ;;
+	--dry-run) WB_DRY=1; WB_NO_REBOOT=1 ;;
+	--store) shift; WB_STORE=${1:-} ;;
+	--store=*) WB_STORE=${1#--store=} ;;
+	-h|--help) usage 0 ;;
+	*) wb_note "未知参数: $1"; usage 1 ;;
+	esac
+	shift
+done
+[ -n "$cmd" ] || usage 1
+
+if [ -z "${WB_FIXTURE_DIR:-}" ] && [ "$(id -u)" != 0 ]; then
+	wb_die "需要 root 权限（KernelSU 的 root shell）"
+fi
+
+mkdir -p "$WB_STORE" || wb_die "建不了 $WB_STORE"
+
+WB_SLOT=$(wb_slot) || wb_die "判断不出当前槽位，什么都没写"
+case $WB_SLOT in _a|_b) ;; *) wb_die "槽位异常: $WB_SLOT" ;; esac
+
+# One switch at a time, shared with the WebUI and the action button.
+if [ -z "${WB_FIXTURE_DIR:-}" ]; then
+	lk=$WB_STORE/.lock
+	[ "$(readlink /proc/$$/fd/9 2>/dev/null)" = "$lk" ] || exec 9>"$lk"
+	if command -v flock >/dev/null 2>&1; then
+		flock -n 9 || wb_die "另一次切换正在进行"
+	elif [ -x /data/adb/ksu/bin/busybox ]; then
+		/data/adb/ksu/bin/busybox flock -n 9 || wb_die "另一次切换正在进行"
+	else
+		wb_die "缺少 flock，请使用带 BusyBox 的 KernelSU"
+	fi
+fi
+trap 'exit 1' HUP INT TERM
+
+wb_filelog "=== $cmd slot=$WB_SLOT dry=$WB_DRY store=$WB_STORE"
+
+rc=0
+case $cmd in
+info)    cmd_info || rc=$? ;;
+save)    cmd_save || rc=$? ;;
+win)     cmd_win || rc=$? ;;
+android) cmd_android || rc=$? ;;
+esac
+exit $rc

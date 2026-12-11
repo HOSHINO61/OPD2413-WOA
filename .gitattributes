@@ -1,0 +1,12 @@
+# 行尾约定：跨平台脚本按运行环境固定
+*.sh          text eol=lf
+*.ps1         text eol=crlf
+*.cmd         text eol=crlf
+*.bat         text eol=crlf
+*.py          text eol=lf
+*.html        text eol=lf
+*.md          text eol=lf
+*.xml         text eol=lf
+*.prop        text eol=lf
+*.txt         text eol=lf
+module/erhai_winboot/system/bin/* text eol=lf
