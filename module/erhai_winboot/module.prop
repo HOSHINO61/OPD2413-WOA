@@ -3,4 +3,4 @@ name=OPD2413 进 Windows
 version=v0.2.0
 versionCode=2
 author=ホシノ
-description=一键把一加平板 2 Pro（OPD2413 / erhai）开机进 Windows 11 ARM64：自动存档安卓启动区，把带自签 AVB 页脚的 UEFI 写进 boot 分区，校验后重启。回安卓只需再点一次。© 2026 ホシノ
+description=一键把一加平板 2 Pro（OPD2413 / erhai）从安卓开机进 Windows 11 ARM64：自动存档安卓启动区，把带自签 AVB 页脚的 UEFI 写进 boot 分区，校验后重启。单向进 Windows，回安卓由独立工具处理。© 2026 ホシノ

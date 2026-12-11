@@ -25,11 +25,10 @@
 </style>
 
 <h1>OPD2413 进 Windows</h1>
-<p class="sub" id="sub">点下面的按钮：自动备份安卓启动区 → 写入 Windows 引导 → 校验 → 重启进 Windows。写坏了会自动回滚，不用怕。</p>
+<p class="sub" id="sub">点下面的按钮：自动备份安卓启动区 → 写入 Windows 引导 → 校验 → 重启进 Windows。本模块只负责安卓进 Windows，回安卓由独立工具处理。</p>
 
 <button id="go">打开 Windows</button>
 <div class="row">
-  <button id="back">回到 Android</button>
   <button id="state">查看状态</button>
 </div>
 <div id="out">就绪。</div>
@@ -37,7 +36,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const go = $('go'), back = $('back'), state = $('state'), out = $('out'), sub = $('sub');
+const go = $('go'), state = $('state'), out = $('out'), sub = $('sub');
 
 // Resolve by the real module path: this page lives in the module, and the
 // KernelSU mount does not always expose system/bin on PATH.
@@ -63,7 +62,6 @@ function sh(cmd) {
 
 function lock(on) {
   go.disabled = on;
-  back.disabled = on;
   state.disabled = on;
 }
 
@@ -89,18 +87,6 @@ go.onclick = async () => {
   }
 };
 
-back.onclick = async () => {
-  lock(true);
-  out.textContent = '正在写回安卓启动区…';
-  try {
-    const log = await sh(WB + ' android');
-    out.textContent = (log.trim() || '完成') + '\n\n即将重启…';
-  } catch (e) {
-    out.textContent = '失败：' + e.message;
-    lock(false);
-  }
-};
-
 state.onclick = async () => {
   lock(true);
   out.textContent = '读取中…';
@@ -115,7 +101,6 @@ state.onclick = async () => {
     if (/页脚:\s*缺失/.test(text)) {
       sub.textContent = '镜像没有 AVB 页脚，写 boot 分区会被 bootloader 拒绝，按钮已禁用。';
     }
-    back.disabled = false;
     state.disabled = false;
   }
 };

@@ -3,13 +3,11 @@
 # from Android, with no PC and no fastboot.
 # (C) 2026 Hosino. GPL-2.0-only.
 #
-# How it works, in one breath: the tablet has exactly one usable boot slot, so
-# Windows and Android take turns in it. Android's boot / init_boot / vendor_boot
-# are archived to /data, then boot is overwritten with the signed UEFI image and
-# the tablet restarts into Windows. Going back writes the archived Android boot
-# images back. init_boot and vendor_boot are archived but, on the way to
-# Windows, never touched: Windows needs no ramdisk, and the fewer partitions
-# that change, the fewer ways this can break.
+# Direction: Android -> Windows only. This module writes the signed UEFI image
+# into boot and restarts; it does NOT switch back to Android. The original
+# Android boot / init_boot / vendor_boot are still archived to /data so an
+# independent restore tool (or a PC fastboot flash) can put them back later.
+# Going back to Android is a separate component, not part of this module.
 #
 # Untouched, always: uefi_a/b, xbl_a/b, abl_a/b, tz_a/b, super, vbmeta, misc,
 # recovery, the B slot and the slot attributes. Only boot is ever written.
@@ -18,7 +16,6 @@
 #   info       print slot, image, footer, archive and live state; writes nothing
 #   save       archive the live Android boot triplet
 #   win        archive if stale, write the UEFI into boot, verify, restart
-#   android    write any archived image that differs back, restart
 #
 # Options: --no-reboot  --dry-run  --store DIR
 
@@ -54,11 +51,11 @@ WB_DRY=0
 # ---------------------------------------------------------------- archive
 
 # Bring the archive in line with what is actually installed right now. An
-# archive that lags reality is worthless as a rollback source, so it is
+# archive that lags reality is worthless as a restore source, so it is
 # refreshed whenever the live boot digest disagrees with it.
 cmd_save() {
 	if [ -f "$WB_STORE/.pending" ]; then
-		wb_die "上次切换没有收尾，先执行 android 恢复，再重新存档"
+		wb_die "上次切换没有收尾：别重启，先用 PC fastboot 刷回存档，再重新存档"
 	fi
 	if [ "$WB_DRY" = 1 ]; then
 		wb_say "dry-run: 会把当前 slot$WB_SLOT 的 $WB_TRIPLET 存到 $WB_STORE/android"
@@ -97,21 +94,22 @@ archive_matches_live() {
 	[ "$(wb_sha_dev "$am_dev" "$am_len")" = "$am_want" ]
 }
 
-# ---------------------------------------------------------------- rollback
+# ---------------------------------------------------------------- write-failure guard
 
 # Keep the preimage of boot for the length of the write. It is copied from the
-# archive when they agree, and read off the device otherwise, so the rollback
-# never depends on a stale file.
+# archive when they agree, and read off the device otherwise, so the undo
+# never depends on a stale file. This only protects against an interrupted
+# in-progress write; returning to Android after Windows is not handled here.
 stage_preimage() {
 	sp_dir=$WB_STORE/.pre
 	rm -rf "$sp_dir"
-	mkdir "$sp_dir" || wb_die "建不了回滚目录"
+	mkdir "$sp_dir" || wb_die "建不了预镜像目录"
 	chmod 700 "$sp_dir" 2>/dev/null || :
 	sp_dev=$(wb_dev "boot$WB_SLOT") || wb_die "找不到 boot$WB_SLOT"
 	sp_len=$(wb_dev_bytes "$sp_dev") || wb_die "读不出 boot$WB_SLOT 的大小"
 	if archive_matches_live && [ -f "$WB_STORE/android/boot.img" ]; then
 		cp "$WB_STORE/android/boot.img" "$sp_dir/boot.img" ||
-			wb_die "回滚预镜像复制失败"
+			wb_die "预镜像复制失败"
 	else
 		dd if="$sp_dev" of="$sp_dir/boot.img" bs=1048576 \
 			count=$(((sp_len + 1048575) / 1048576)) 2>/dev/null ||
@@ -119,29 +117,30 @@ stage_preimage() {
 	fi
 	sp_sum=$(wb_sha_file "$sp_dir/boot.img")
 	[ "$sp_sum" = "$(wb_sha_dev "$sp_dev" "$sp_len")" ] ||
-		wb_die "回滚预镜像与 boot$WB_SLOT 不一致"
+		wb_die "预镜像与 boot$WB_SLOT 不一致"
 	printf '%s  boot.img\n' "$sp_sum" > "$sp_dir/SHA256SUMS"
 	sync
 }
 
-# Put boot back from the archive and prove it. Called on any write failure.
+# Undo a failed UEFI write from the archive and prove it. Called on any write
+# failure. This is an abort-path safety net, not a post-Windows restore.
 put_back_boot() {
 	pb_want=$(wb_archive_sha "$WB_STORE/android" boot)
 	pb_src=$WB_STORE/android/boot.img
 	pb_dev=$(wb_dev "boot$WB_SLOT")
 	pb_len=$(wb_dev_bytes "$pb_dev")
 	if [ -n "$pb_want" ] && [ -f "$pb_src" ] &&
-		[ "$(wb_sha_file "$pb_src")" = "$pb_want" ]; then
+			[ "$(wb_sha_file "$pb_src")" = "$pb_want" ]; then
 		dd if="$pb_src" of="$pb_dev" bs=1048576 conv=notrunc,fsync 2>/dev/null
 		[ -n "${WB_FIXTURE_DIR:-}" ] || blockdev --flushbufs "$pb_dev" 2>/dev/null
 		if [ "$(wb_sha_dev "$pb_dev" "$pb_len")" = "$pb_want" ]; then
 			rm -f "$WB_STORE/.pending"
 			rm -rf "$WB_STORE/.pre"
 			sync
-			wb_die "结果=已回滚：写入失败，安卓启动区已还原并校验。未重启。"
+			wb_die "结果=已还原：写入失败，安卓启动区已还原并校验。未重启。"
 		fi
 	fi
-	wb_die "结果=回滚失败：写 boot 和还原都没成功。别重启，用 PC 的 fastboot 刷回。预镜像留在 $WB_STORE/.pre"
+	wb_die "结果=还原失败：写 boot 和还原都没成功。别重启，用 PC fastboot 刷回存档。预镜像留在 $WB_STORE/.pre"
 }
 
 # ---------------------------------------------------------------- win
@@ -151,12 +150,21 @@ cmd_win() {
 	wb_img_check "$WB_IMG" "$win_dev"
 
 	if [ -f "$WB_STORE/.pending" ]; then
-		wb_die "上次切换没有收尾，先执行 android 恢复"
+		wb_die "上次切换没有收尾：别重启，先用 PC fastboot 刷回存档"
 	fi
 
-	# Refresh the archive when it no longer describes the installed boot.
-	if ! wb_archive_ok "$WB_STORE/android" || ! archive_matches_live; then
-		wb_say "先存档当前安卓启动区"
+	# Refresh the archive only when it is missing, or the live boot is an
+	# unknown third state. Once boot already holds the UEFI image, the Android
+	# archive must be preserved and must not be overwritten with the UEFI image.
+	win_dev_len=$(wb_dev_bytes "$win_dev")
+	win_live=$(wb_sha_dev "$win_dev" "$win_dev_len")
+	win_uefi=$(wb_sha_file "$WB_IMG")
+	win_arch=$(wb_archive_sha "$WB_STORE/android" boot)
+	if ! wb_archive_ok "$WB_STORE/android"; then
+		wb_say "存档缺失，先存档当前安卓启动区"
+		cmd_save
+	elif [ "$win_live" != "$win_uefi" ] && [ "$win_live" != "$win_arch" ]; then
+		wb_say "存档与现网不一致，先存档当前安卓启动区"
 		cmd_save
 	fi
 
@@ -166,7 +174,7 @@ cmd_win() {
 	fi
 
 	stage_preimage
-	# Nothing may interrupt the write or the rollback, dd children included.
+	# Nothing may interrupt the write or the undo, dd children included.
 	trap '' HUP INT TERM
 	printf 'win\n' > "$WB_STORE/.pending" || wb_die "记录切换状态失败"
 	sync
@@ -189,49 +197,6 @@ cmd_win() {
 
 	rm -f "$WB_STORE/.pending"
 	rm -rf "$WB_STORE/.pre"
-	sync
-	trap 'exit 1' HUP INT TERM
-	wb_reboot
-}
-
-# ---------------------------------------------------------------- android
-
-cmd_android() {
-	wb_archive_ok "$WB_STORE/android" ||
-		wb_die "没有可用的安卓存档（$WB_STORE/android）"
-
-	if [ "$WB_DRY" = 1 ]; then
-		wb_say "dry-run: 会把与存档不一致的分区写回 slot$WB_SLOT，然后重启"
-		return 0
-	fi
-
-	trap '' HUP INT TERM
-	printf 'android\n' > "$WB_STORE/.pending" || wb_die "记录恢复状态失败"
-	sync
-
-	ab_rc=0
-	for ab_n in $WB_TRIPLET; do
-		ab_want=$(wb_archive_sha "$WB_STORE/android" "$ab_n")
-		ab_src=$WB_STORE/android/$ab_n.img
-		ab_dev=$(wb_dev "$ab_n$WB_SLOT") || { ab_rc=1; continue; }
-		ab_len=$(wb_dev_bytes "$ab_dev") || { ab_rc=1; continue; }
-
-		if [ "$(wb_sha_dev "$ab_dev" "$ab_len")" = "$ab_want" ]; then
-			wb_say "$ab_n$WB_SLOT 已是安卓原样，跳过"
-			continue
-		fi
-		wb_say "回写 $ab_n$WB_SLOT（$ab_len 字节）"
-		dd if="$ab_src" of="$ab_dev" bs=1048576 conv=notrunc,fsync 2>/dev/null ||
-			{ ab_rc=1; continue; }
-		[ -n "${WB_FIXTURE_DIR:-}" ] || blockdev --flushbufs "$ab_dev" 2>/dev/null
-		sync
-		[ "$(wb_sha_dev "$ab_dev" "$ab_len")" = "$ab_want" ] || ab_rc=1
-	done
-
-	if [ "$ab_rc" != 0 ]; then
-		wb_die "结果=恢复不完整：部分分区没写回或校验失败。别重启，用 PC 的 fastboot 刷回。"
-	fi
-	rm -f "$WB_STORE/.pending"
 	sync
 	trap 'exit 1' HUP INT TERM
 	wb_reboot
@@ -282,7 +247,7 @@ cmd_info() {
 
 usage() {
 	cat <<'EOF'
-winboot -- 在 OPD2413 上从安卓直接开机进 Windows。
+winboot -- 在 OPD2413 上从安卓直接开机进 Windows（单向，不回安卓）。
 
   winboot <命令> [选项]
 
@@ -290,7 +255,6 @@ winboot -- 在 OPD2413 上从安卓直接开机进 Windows。
   info       查看槽位、镜像、页脚、存档与当前 boot 状态；不写任何东西
   save       把当前安卓的 boot/init_boot/vendor_boot 存到 /data/adb/winboot
   win        存档（必要时）→ 写 UEFI 进 boot → 校验 → 重启进 Windows
-  android    把与存档不一致的分区写回 → 重启回安卓
 
 选项:
   --no-reboot   只做准备，不重启
@@ -307,7 +271,7 @@ EOF
 cmd=
 while [ $# -gt 0 ]; do
 	case $1 in
-	info|save|win|android) cmd=$1 ;;
+	info|save|win) cmd=$1 ;;
 	--no-reboot) WB_NO_REBOOT=1 ;;
 	--dry-run) WB_DRY=1; WB_NO_REBOOT=1 ;;
 	--store) shift; WB_STORE=${1:-} ;;
@@ -346,9 +310,8 @@ wb_filelog "=== $cmd slot=$WB_SLOT dry=$WB_DRY store=$WB_STORE"
 
 rc=0
 case $cmd in
-info)    cmd_info || rc=$? ;;
-save)    cmd_save || rc=$? ;;
-win)     cmd_win || rc=$? ;;
-android) cmd_android || rc=$? ;;
+info) cmd_info || rc=$? ;;
+save) cmd_save || rc=$? ;;
+win)  cmd_win || rc=$? ;;
 esac
 exit $rc
